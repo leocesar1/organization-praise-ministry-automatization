@@ -71,7 +71,7 @@ class TelegramBot:
                 f"[{self.escape_markdown(key_name)}]({url})"
                 for key_name, url in transposed_links.items()
             )
-            caption += f"\n🎹 *Outros Tons:*\n{links_str}\n"
+            caption += f"\n🎸 *Instrumentos:*\n{links_str}\n"
             
         return caption
 
@@ -118,20 +118,17 @@ class TelegramBot:
         if file_meta.instrument:
             inst = file_meta.instrument.strip()
             inst_formatted = inst[0].upper() + inst[1:] if inst else inst
-            title = f"{base_name} - {inst_formatted}"
+            title = f"{base_name} ({key_label}) - {inst_formatted}" if key_label else f"{base_name} - {inst_formatted}"
         elif " _ " not in clean_filename:
             track_label = clean_filename.strip()
             if metadata and track_label.lower().startswith(metadata.name.lower()):
                 track_label = track_label[len(metadata.name):].lstrip(" -_")
             if track_label and track_label.lower() != base_name.lower():
-                title = f"{base_name} - {track_label}"
+                title = f"{base_name} ({key_label}) - {track_label}" if key_label else f"{base_name} - {track_label}"
             else:
-                title = base_name
+                title = f"{base_name} ({key_label})" if key_label else base_name
         else:
-            title = base_name
-
-        if key_label:
-            title = f"[{key_label}] {title}"
+            title = f"{base_name} ({key_label})" if key_label else base_name
         
         return telebot.types.InputMediaAudio(
             media=content,
@@ -220,7 +217,7 @@ class TelegramBot:
                 if is_first
                 else None
             )
-            complete_filename = f"[{target_key}] {metadata.name} - {filename}"
+            complete_filename = f"{metadata.name} ({target_key}) - {filename}"
             media_content = (complete_filename, content)
             media = self.make_input_media_audio(
                 filename,
