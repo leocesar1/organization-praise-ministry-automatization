@@ -1,3 +1,4 @@
+import os
 import telebot
 import logging
 from typing import Dict, List
@@ -18,6 +19,12 @@ class TelegramBot:
         self.chat_id = self.getDefaultsValues["chat_id"]
         self.topic_id = self.getDefaultsValues["message_thread_id"]
         self.arrangement_topic_id = self.getDefaultsValues.get("arrangement_topic_id", self.topic_id)
+        self.transposed_topic_id = self.getDefaultsValues.get("transposed_topic_id", self.topic_id)
+
+    def build_message_link(self, message_id: int) -> str:
+        """Gera o link direto do Telegram para uma mensagem específica do grupo."""
+        chat_clean = str(self.chat_id).replace("-100", "")
+        return f"https://t.me/c/{chat_clean}/{message_id}"
 
     def escape_markdown(self, text: str) -> str:
         """Escapes markdown v2 reserved characters."""
@@ -28,7 +35,13 @@ class TelegramBot:
             text = text.replace(char, f'\\{char}')
         return text
 
-    def make_caption(self, metadata: MusicMetadata, map_url: str = None, regions: list = None) -> str:
+    def make_caption(
+        self,
+        metadata: MusicMetadata,
+        map_url: str = None,
+        regions: list = None,
+        transposed_links: Dict[str, str] = None,
+    ) -> str:
         caption = f"🎶 Música: *{self.escape_markdown(metadata.name)}*\n"
         caption += f"🎤 Intérprete: *{self.escape_markdown(metadata.artist)}*\n"
         caption += f"🎼 Tom Original: *{self.escape_markdown(metadata.key)}*\n"
@@ -52,19 +65,73 @@ class TelegramBot:
             
         if map_url:
             caption += f"\n📋 *[Baixar Mapa Harmônico]({map_url})*\n"
+
+        if transposed_links:
+            links_str = " · ".join(
+                f"[{self.escape_markdown(key_name)}]({url})"
+                for key_name, url in transposed_links.items()
+            )
+            caption += f"\n🎹 *Outros Tons:*\n{links_str}\n"
             
         return caption
 
-    def make_input_media_audio(self, filename: str, content: bytes, caption: str = None, metadata: MusicMetadata = None):
+    def make_transposed_caption(
+        self,
+        metadata: MusicMetadata,
+        target_key: str,
+        main_audio_link: str = None,
+        map_url: str = None,
+        regions: list = None,
+    ) -> str:
+        caption = f"🎶 Música: *{self.escape_markdown(metadata.name)}*\n"
+        caption += f"🎤 Intérprete: *{self.escape_markdown(metadata.artist)}*\n"
+        caption += f"🎹 Tom: *{self.escape_markdown(target_key)}* _\\(Original: {self.escape_markdown(metadata.key)}\\)_\n"
+
+        if regions:
+            caption += f"\n📋 *Estrutura / Arranjo:*\n"
+            for region in regions:
+                minutos = int(region.start_seconds) // 60
+                segundos = int(region.start_seconds) % 60
+                time_str = f"{minutos:02d}:{segundos:02d}"
+                caption += f"`{time_str}` {self.escape_markdown(region.name)}\n"
+
+        if map_url:
+            caption += f"\n📋 *[Baixar Mapa Harmônico]({map_url})*\n"
+
+        if main_audio_link:
+            caption += f"\n🔙 *[Voltar ao Post Original]({main_audio_link})*\n"
+        return caption
+
+    def make_input_media_audio(
+        self,
+        filename: str,
+        content: bytes,
+        caption: str = None,
+        metadata: MusicMetadata = None,
+        key_label: str = None,
+    ):
         from core.name_parser import parse_music_metadata
-        clean_filename = filename.replace(".mp3", "").replace(".wav", "").replace(".m4a", "")
+        clean_filename, _ = os.path.splitext(filename)
         file_meta = parse_music_metadata(clean_filename)
-        
-        # O título será o nome da música + instrumento se houver, senão o nome da música original
+        base_name = metadata.name if metadata else file_meta.name
+
         if file_meta.instrument:
-            title = f"{metadata.name} - {file_meta.instrument.capitalize()}"
+            inst = file_meta.instrument.strip()
+            inst_formatted = inst[0].upper() + inst[1:] if inst else inst
+            title = f"{base_name} - {inst_formatted}"
+        elif " _ " not in clean_filename:
+            track_label = clean_filename.strip()
+            if metadata and track_label.lower().startswith(metadata.name.lower()):
+                track_label = track_label[len(metadata.name):].lstrip(" -_")
+            if track_label and track_label.lower() != base_name.lower():
+                title = f"{base_name} - {track_label}"
+            else:
+                title = base_name
         else:
-            title = metadata.name
+            title = base_name
+
+        if key_label:
+            title = f"[{key_label}] {title}"
         
         return telebot.types.InputMediaAudio(
             media=content,
@@ -119,6 +186,61 @@ class TelegramBot:
             media=audio_medias,
             timeout=900,
             message_thread_id=self.topic_id
+        )
+        return result[0].message_id
+
+    def send_transposed_group(
+        self,
+        metadata: MusicMetadata,
+        target_key: str,
+        files: Dict[str, bytes],
+        main_audio_link: str = None,
+        map_url: str = None,
+        regions: list = None,
+    ) -> int:
+        """Envia um grupo de áudios transpostos para uma tonalidade no tópico auxiliar."""
+        if not files:
+            raise ValueError("Nenhum arquivo para enviar")
+
+        total_bytes = sum(len(v) for v in files.values())
+        if total_bytes > TELEGRAM_MAX_TOTAL_BYTES:
+            files = compress_files_to_fit(files, max_total_bytes=TELEGRAM_MAX_TOTAL_BYTES)
+
+        audio_medias = []
+        is_first = True
+        for filename, content in files.items():
+            caption = (
+                self.make_transposed_caption(
+                    metadata,
+                    target_key,
+                    main_audio_link=main_audio_link,
+                    map_url=map_url,
+                    regions=regions,
+                )
+                if is_first
+                else None
+            )
+            complete_filename = f"[{target_key}] {metadata.name} - {filename}"
+            media_content = (complete_filename, content)
+            media = self.make_input_media_audio(
+                filename,
+                media_content,
+                caption=caption,
+                metadata=metadata,
+                key_label=target_key,
+            )
+            audio_medias.append(media)
+            is_first = False
+
+        if len(audio_medias) > 10:
+            logger.warning("Mais de 10 arquivos. Enviando apenas os 10 primeiros no mesmo grupo.")
+            audio_medias = audio_medias[:10]
+
+        result = self.bot.send_media_group(
+            self.chat_id,
+            media=audio_medias,
+            timeout=900,
+            message_thread_id=self.transposed_topic_id,
         )
         return result[0].message_id
 
