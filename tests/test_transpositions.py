@@ -48,7 +48,7 @@ class TestTrackNamingFix(unittest.TestCase):
         self.assertEqual(m3.title, "Efesios 1 - Teclado")
 
         m4 = bot.make_input_media_audio("Baixo.mp3", b"x", metadata=meta, key_label="D")
-        self.assertEqual(m4.title, "[D] Efesios 1 - Baixo")
+        self.assertEqual(m4.title, "Efesios 1 (D) - Baixo")
 
 
 class TestKeyTransposition(unittest.TestCase):
@@ -63,7 +63,7 @@ class TestKeyTransposition(unittest.TestCase):
 
     def test_get_transposition_targets_range_5(self):
         targets = get_transposition_targets("C", max_semitones=5)
-        self.assertEqual(len(targets), 10)
+        self.assertEqual(len(targets), 11)
         self.assertEqual(
             targets,
             [
@@ -72,6 +72,7 @@ class TestKeyTransposition(unittest.TestCase):
                 (-3, "A"),
                 (-2, "Bb"),
                 (-1, "B"),
+                (0, "C"),
                 (1, "Db"),
                 (2, "D"),
                 (3, "Eb"),
@@ -121,7 +122,7 @@ class TestTelegramAndStorageTranspositions(unittest.TestCase):
         links = {"G": "https://t.me/c/123456/101", "D": "https://t.me/c/123456/102"}
 
         caption = bot.make_caption(meta, transposed_links=links)
-        self.assertIn("Outros Tons:", caption)
+        self.assertIn("Instrumentos:", caption)
         self.assertIn("[G](https://t.me/c/123456/101)", caption)
         self.assertIn("[D](https://t.me/c/123456/102)", caption)
         self.assertNotIn("-5", caption)
@@ -194,7 +195,7 @@ class TestTelegramAndStorageTranspositions(unittest.TestCase):
 
         mock_bot = MagicMock()
         mock_bot.build_message_link.side_effect = lambda mid: f"https://t.me/c/123/{mid}"
-        mock_bot.send_transposed_group.side_effect = list(range(200, 210))
+        mock_bot.send_transposed_group.side_effect = list(range(200, 211))
 
         mock_storage = MagicMock()
         mock_storage.get_synced_info.return_value = {
@@ -204,7 +205,7 @@ class TestTelegramAndStorageTranspositions(unittest.TestCase):
 
         mock_transpose.return_value = {
             st: {"Baixo.mp3": b"x", "Bateria.mp3": b"y"}
-            for st in [-5, -4, -3, -2, -1, 1, 2, 3, 4, 5]
+            for st in range(-5, 6)
         }
 
         result = sync_transpositions_for_folder(
@@ -216,8 +217,8 @@ class TestTelegramAndStorageTranspositions(unittest.TestCase):
             max_semitones=5,
         )
 
-        self.assertEqual(len(result), 10)
-        self.assertEqual(mock_bot.send_transposed_group.call_count, 10)
+        self.assertEqual(len(result), 11)
+        self.assertEqual(mock_bot.send_transposed_group.call_count, 11)
         mock_storage.mark_transpositions_synced.assert_called_once()
         mock_bot.edit_message_caption.assert_called_once()
         _, send_kwargs = mock_bot.send_transposed_group.call_args

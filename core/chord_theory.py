@@ -364,8 +364,15 @@ def transpose_key(key: str, semitones: int) -> str:
     return f"{target_root}m" if is_minor else target_root
 
 
-def get_transposition_targets(original_key: str, max_semitones: int = 5) -> list[tuple[int, str]]:
-    """Retorna lista ordenada [(semitons, tom_alvo)] de -max_semitones a +max_semitones (sem o 0)."""
-    offsets = list(range(-max_semitones, 0)) + list(range(1, max_semitones + 1))
+def get_transposition_targets(
+    original_key: str,
+    max_semitones: int = 5,
+    include_original: bool = True,
+) -> list[tuple[int, str]]:
+    """Retorna lista ordenada [(semitons, tom_alvo)] de -max_semitones a +max_semitones."""
+    if include_original:
+        offsets = list(range(-max_semitones, max_semitones + 1))
+    else:
+        offsets = list(range(-max_semitones, 0)) + list(range(1, max_semitones + 1))
     return [(offset, transpose_key(original_key, offset)) for offset in offsets]
 
