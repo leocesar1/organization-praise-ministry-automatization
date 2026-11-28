@@ -1,3 +1,4 @@
+from concurrent.futures import ThreadPoolExecutor
 import logging
 import os
 import subprocess
@@ -6,7 +7,8 @@ from typing import Dict
 
 logger = logging.getLogger(__name__)
 
-DEFAULT_MP3_BITRATE_KBPS = 128
+DEFAULT_MP3_BITRATE_KBPS = 96
+DEFAULT_MAX_WORKERS = min(4, os.cpu_count() or 2)
 
 
 def _rubberband_available() -> bool:
@@ -72,11 +74,10 @@ def encode_wav_to_mp3(wav_path: str, bitrate_kbps: int = DEFAULT_MP3_BITRATE_KBP
     return result.stdout
 
 
-def transpose_wav_file(in_wav_path: str, out_wav_path: str, semitones: int, fine: bool = True, formant: bool = True) -> None:
+def transpose_wav_file(in_wav_path: str, out_wav_path: str, semitones: int, fine: bool = False, formant: bool = True) -> None:
     """Aplica pitch shift em um arquivo WAV usando o Rubber Band CLI."""
     cmd = ["rubberband", "-q"]
-    if fine:
-        cmd.append("-3")
+    cmd.append("-3" if fine else "-2")
     if formant:
         cmd.append("-F")
     cmd.extend(["-p", str(semitones), in_wav_path, out_wav_path])
@@ -87,7 +88,12 @@ def transpose_wav_file(in_wav_path: str, out_wav_path: str, semitones: int, fine
         raise RuntimeError(f"rubberband falhou ({semitones:+d} st): {stderr_msg[-500:]}")
 
 
-def transpose_audio(content: bytes, semitones: int, bitrate_kbps: int = DEFAULT_MP3_BITRATE_KBPS) -> bytes:
+def transpose_audio(
+    content: bytes,
+    semitones: int,
+    bitrate_kbps: int = DEFAULT_MP3_BITRATE_KBPS,
+    fine: bool = False,
+) -> bytes:
     """Transpõe um único áudio em `semitones` semitons, retornando bytes MP3."""
     if semitones == 0:
         return content
@@ -101,7 +107,7 @@ def transpose_audio(content: bytes, semitones: int, bitrate_kbps: int = DEFAULT_
         in_wav = os.path.join(tmpdir, "in.wav")
         out_wav = os.path.join(tmpdir, "out.wav")
         decode_to_wav(content, in_wav)
-        transpose_wav_file(in_wav, out_wav, semitones)
+        transpose_wav_file(in_wav, out_wav, semitones, fine=fine)
         return encode_wav_to_mp3(out_wav, bitrate_kbps=bitrate_kbps)
 
 
@@ -109,11 +115,13 @@ def transpose_renders_for_semitones(
     render_files: Dict[str, bytes],
     semitones_list: list[int],
     bitrate_kbps: int = DEFAULT_MP3_BITRATE_KBPS,
+    fine: bool = False,
+    max_workers: int = DEFAULT_MAX_WORKERS,
 ) -> Dict[int, Dict[str, bytes]]:
     """Transpõe todas as faixas de `render_files` para cada deslocamento em `semitones_list`.
 
-    Decodifica cada faixa original para WAV apenas uma vez e reutiliza para todas as tonalidades,
-    economizando tempo de CPU. Retorna `{semitones: {filename_mp3: bytes}}`.
+    Decodifica cada faixa original para WAV apenas uma vez e processa as transposições
+    em paralelo. Retorna `{semitones: {filename_mp3: bytes}}`.
     """
     if not render_files or not semitones_list:
         return {}
@@ -126,6 +134,7 @@ def transpose_renders_for_semitones(
     results: Dict[int, Dict[str, bytes]] = {st: {} for st in semitones_list}
 
     with tempfile.TemporaryDirectory() as tmpdir:
+        jobs = []
         for idx, (filename, content) in enumerate(render_files.items()):
             stem, _ = os.path.splitext(filename)
             mp3_name = f"{stem}.mp3"
@@ -139,7 +148,16 @@ def transpose_renders_for_semitones(
                     results[st][mp3_name] = content
                     continue
                 out_wav = os.path.join(tmpdir, f"out_{idx}_{st}.wav")
-                transpose_wav_file(in_wav, out_wav, st)
-                results[st][mp3_name] = encode_wav_to_mp3(out_wav, bitrate_kbps=bitrate_kbps)
+                jobs.append((st, mp3_name, in_wav, out_wav))
+
+        def _process_job(job: tuple[int, str, str, str]) -> tuple[int, str, bytes]:
+            st, mp3_name, in_wav, out_wav = job
+            transpose_wav_file(in_wav, out_wav, st, fine=fine)
+            mp3_bytes = encode_wav_to_mp3(out_wav, bitrate_kbps=bitrate_kbps)
+            return st, mp3_name, mp3_bytes
+
+        with ThreadPoolExecutor(max_workers=max_workers) as executor:
+            for st, mp3_name, mp3_bytes in executor.map(_process_job, jobs):
+                results[st][mp3_name] = mp3_bytes
 
     return results

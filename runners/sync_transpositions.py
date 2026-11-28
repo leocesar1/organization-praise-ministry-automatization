@@ -34,6 +34,8 @@ def sync_transpositions_for_folder(
     storage: OneDriveStorage,
     max_semitones: int = 5,
     force_update: bool = False,
+    bitrate_kbps: int = 96,
+    fine: bool = False,
 ) -> dict[str, int]:
     """Gera e envia versões transpostas de todos os renders para o tópico auxiliar."""
     metadata = parse_music_metadata(folder_name)
@@ -56,7 +58,12 @@ def sync_transpositions_for_folder(
         return {}
 
     semitones_list = [st for st, _ in targets]
-    transposed_by_st = transpose_renders_for_semitones(render_files, semitones_list)
+    transposed_by_st = transpose_renders_for_semitones(
+        render_files,
+        semitones_list,
+        bitrate_kbps=bitrate_kbps,
+        fine=fine,
+    )
 
     main_msg_id = existing_entry.get("message_id")
     main_audio_link = bot.build_message_link(main_msg_id) if main_msg_id else None
@@ -110,6 +117,8 @@ def main(
     folder: str = None,
     folder_id: str = None,
     force_update: bool = False,
+    bitrate_kbps: int = 96,
+    fine: bool = False,
 ):
     onedrive = OneDriveClient()
     onedrive.authenticate()
@@ -141,6 +150,8 @@ def main(
             storage=storage,
             max_semitones=max_semitones,
             force_update=force_update,
+            bitrate_kbps=bitrate_kbps,
+            fine=fine,
         )
         if result:
             processed += 1
@@ -162,6 +173,8 @@ if __name__ == "__main__":
     parser.add_argument("--test", action="store_true", help="Processa apenas 1 música (modo teste)")
     parser.add_argument("--limit", type=int, default=None, help="Processa no máximo N músicas")
     parser.add_argument("--range", type=int, default=5, help="Quantidade de semitons acima e abaixo (padrão: 5)")
+    parser.add_argument("--bitrate", type=int, default=96, help="Bitrate MP3 em kbps (padrão: 96)")
+    parser.add_argument("--fine", action="store_true", help="Usa motor R3 de alta qualidade (mais lento)")
     parser.add_argument("--folder", type=str, default=None, help="Filtra e processa apenas uma pasta pelo nome")
     parser.add_argument("--folder-id", type=str, default=None, help="Processa uma pasta específica pelo ID exato")
     parser.add_argument("--force", action="store_true", help="Força o reenvio mesmo se já sincronizado")
@@ -174,4 +187,6 @@ if __name__ == "__main__":
         folder=args.folder,
         folder_id=args.folder_id,
         force_update=args.force,
+        bitrate_kbps=args.bitrate,
+        fine=args.fine,
     )
