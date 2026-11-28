@@ -122,7 +122,7 @@ class TestTelegramAndStorageTranspositions(unittest.TestCase):
         links = {"G": "https://t.me/c/123456/101", "D": "https://t.me/c/123456/102"}
 
         caption = bot.make_caption(meta, transposed_links=links)
-        self.assertIn("Instrumentos:", caption)
+        self.assertIn("Outros Tons:", caption)
         self.assertIn("[G](https://t.me/c/123456/101)", caption)
         self.assertIn("[D](https://t.me/c/123456/102)", caption)
         self.assertNotIn("-5", caption)
