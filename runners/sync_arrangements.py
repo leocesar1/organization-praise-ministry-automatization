@@ -134,7 +134,17 @@ def sync_arrangement_for_folder(folder_id: str, folder_name: str, onedrive: OneD
             if audio_msg_id:
                 try:
                     logger.info(f"Atualizando a legenda da mensagem de áudio original: {audio_msg_id}")
-                    new_caption = bot.make_caption(metadata, map_url=txt_link, regions=regions)
+                    existing_transposed = existing_entry.get("transposed_message_ids", {})
+                    transposed_links = {
+                        key_name: bot.build_message_link(msg_id)
+                        for key_name, msg_id in existing_transposed.items()
+                    } or None
+                    new_caption = bot.make_caption(
+                        metadata,
+                        map_url=txt_link,
+                        regions=regions,
+                        transposed_links=transposed_links,
+                    )
                     bot.edit_message_caption(audio_msg_id, new_caption)
                 except Exception as e:
                     logger.warning(f"Não foi possível atualizar a legenda da música original: {e}")

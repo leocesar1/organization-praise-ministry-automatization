@@ -332,3 +332,40 @@ def infer_chord_name(played_pitches: list[int], key: str | None = None) -> str:
                 best_chord = f"{root_name}{quality}"
                 
     return best_chord if best_score >= 0.7 else "-"
+
+
+def transpose_key(key: str, semitones: int) -> str:
+    """Transpõe uma tonalidade (ex: 'C', 'Bb', 'F#m') em `semitones` semitons."""
+    if not key:
+        return ""
+
+    cleaned = key.strip()
+    is_minor = cleaned.endswith("m") and not cleaned.endswith("maj")
+    root_part = cleaned[:-1] if is_minor else cleaned
+
+    if len(root_part) >= 2 and root_part[1] in ("#", "b"):
+        root_note = root_part[0].upper() + root_part[1]
+    elif root_part:
+        root_note = root_part[0].upper()
+    else:
+        return ""
+
+    pitch = NOTE_TO_PITCH.get(root_note)
+    if pitch is None:
+        return ""
+
+    target_pitch = (pitch + semitones) % 12
+    # Para tons menores, C#m, F#m e G#m são mais usuais com sustenido; demais acidentes com bemol.
+    if is_minor and target_pitch in (1, 6, 8):
+        target_root = PITCH_TO_NOTE_SHARP[target_pitch]
+    else:
+        target_root = PITCH_TO_NOTE_FLAT[target_pitch]
+
+    return f"{target_root}m" if is_minor else target_root
+
+
+def get_transposition_targets(original_key: str, max_semitones: int = 5) -> list[tuple[int, str]]:
+    """Retorna lista ordenada [(semitons, tom_alvo)] de -max_semitones a +max_semitones (sem o 0)."""
+    offsets = list(range(-max_semitones, 0)) + list(range(1, max_semitones + 1))
+    return [(offset, transpose_key(original_key, offset)) for offset in offsets]
+

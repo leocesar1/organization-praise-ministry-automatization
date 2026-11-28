@@ -1,0 +1,145 @@
+import logging
+import os
+import subprocess
+import tempfile
+from typing import Dict
+
+logger = logging.getLogger(__name__)
+
+DEFAULT_MP3_BITRATE_KBPS = 128
+
+
+def _rubberband_available() -> bool:
+    """Verifica se o binário rubberband está disponível no PATH."""
+    try:
+        subprocess.run(
+            ["rubberband", "--version"],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            check=True,
+        )
+        return True
+    except (subprocess.CalledProcessError, FileNotFoundError):
+        return False
+
+
+def _ffmpeg_available() -> bool:
+    """Verifica se o ffmpeg está disponível no PATH."""
+    try:
+        subprocess.run(
+            ["ffmpeg", "-version"],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            check=True,
+        )
+        return True
+    except (subprocess.CalledProcessError, FileNotFoundError):
+        return False
+
+
+def decode_to_wav(content: bytes, out_wav_path: str) -> None:
+    """Decodifica qualquer formato de áudio suportado para WAV PCM via ffmpeg."""
+    cmd = [
+        "ffmpeg",
+        "-y",
+        "-i", "pipe:0",
+        "-vn",
+        "-acodec", "pcm_s16le",
+        out_wav_path,
+    ]
+    result = subprocess.run(cmd, input=content, capture_output=True, timeout=180)
+    if result.returncode != 0:
+        stderr_msg = result.stderr.decode("utf-8", errors="replace")
+        raise RuntimeError(f"ffmpeg falhou ao decodificar áudio: {stderr_msg[-500:]}")
+
+
+def encode_wav_to_mp3(wav_path: str, bitrate_kbps: int = DEFAULT_MP3_BITRATE_KBPS) -> bytes:
+    """Codifica um arquivo WAV para MP3 em memória via ffmpeg."""
+    cmd = [
+        "ffmpeg",
+        "-y",
+        "-i", wav_path,
+        "-vn",
+        "-acodec", "libmp3lame",
+        "-b:a", f"{bitrate_kbps}k",
+        "-f", "mp3",
+        "pipe:1",
+    ]
+    result = subprocess.run(cmd, capture_output=True, timeout=180)
+    if result.returncode != 0:
+        stderr_msg = result.stderr.decode("utf-8", errors="replace")
+        raise RuntimeError(f"ffmpeg falhou ao codificar MP3: {stderr_msg[-500:]}")
+    return result.stdout
+
+
+def transpose_wav_file(in_wav_path: str, out_wav_path: str, semitones: int, fine: bool = True, formant: bool = True) -> None:
+    """Aplica pitch shift em um arquivo WAV usando o Rubber Band CLI."""
+    cmd = ["rubberband", "-q"]
+    if fine:
+        cmd.append("-3")
+    if formant:
+        cmd.append("-F")
+    cmd.extend(["-p", str(semitones), in_wav_path, out_wav_path])
+
+    result = subprocess.run(cmd, capture_output=True, timeout=300)
+    if result.returncode != 0:
+        stderr_msg = result.stderr.decode("utf-8", errors="replace")
+        raise RuntimeError(f"rubberband falhou ({semitones:+d} st): {stderr_msg[-500:]}")
+
+
+def transpose_audio(content: bytes, semitones: int, bitrate_kbps: int = DEFAULT_MP3_BITRATE_KBPS) -> bytes:
+    """Transpõe um único áudio em `semitones` semitons, retornando bytes MP3."""
+    if semitones == 0:
+        return content
+
+    if not _ffmpeg_available():
+        raise RuntimeError("ffmpeg não está disponível no PATH. Instale com: brew install ffmpeg")
+    if not _rubberband_available():
+        raise RuntimeError("rubberband não está disponível no PATH. Instale com: brew install rubberband")
+
+    with tempfile.TemporaryDirectory() as tmpdir:
+        in_wav = os.path.join(tmpdir, "in.wav")
+        out_wav = os.path.join(tmpdir, "out.wav")
+        decode_to_wav(content, in_wav)
+        transpose_wav_file(in_wav, out_wav, semitones)
+        return encode_wav_to_mp3(out_wav, bitrate_kbps=bitrate_kbps)
+
+
+def transpose_renders_for_semitones(
+    render_files: Dict[str, bytes],
+    semitones_list: list[int],
+    bitrate_kbps: int = DEFAULT_MP3_BITRATE_KBPS,
+) -> Dict[int, Dict[str, bytes]]:
+    """Transpõe todas as faixas de `render_files` para cada deslocamento em `semitones_list`.
+
+    Decodifica cada faixa original para WAV apenas uma vez e reutiliza para todas as tonalidades,
+    economizando tempo de CPU. Retorna `{semitones: {filename_mp3: bytes}}`.
+    """
+    if not render_files or not semitones_list:
+        return {}
+
+    if not _ffmpeg_available():
+        raise RuntimeError("ffmpeg não está disponível no PATH. Instale com: brew install ffmpeg")
+    if not _rubberband_available():
+        raise RuntimeError("rubberband não está disponível no PATH. Instale com: brew install rubberband")
+
+    results: Dict[int, Dict[str, bytes]] = {st: {} for st in semitones_list}
+
+    with tempfile.TemporaryDirectory() as tmpdir:
+        for idx, (filename, content) in enumerate(render_files.items()):
+            stem, _ = os.path.splitext(filename)
+            mp3_name = f"{stem}.mp3"
+
+            in_wav = os.path.join(tmpdir, f"src_{idx}.wav")
+            logger.info(f"Decodificando '{filename}' para transposição...")
+            decode_to_wav(content, in_wav)
+
+            for st in semitones_list:
+                if st == 0:
+                    results[st][mp3_name] = content
+                    continue
+                out_wav = os.path.join(tmpdir, f"out_{idx}_{st}.wav")
+                transpose_wav_file(in_wav, out_wav, st)
+                results[st][mp3_name] = encode_wav_to_mp3(out_wav, bitrate_kbps=bitrate_kbps)
+
+    return results

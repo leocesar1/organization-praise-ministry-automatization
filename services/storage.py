@@ -119,6 +119,32 @@ class OneDriveStorage:
                 }
         self.save(data)
 
+    def get_transposed_message_ids(self, folder_id: str) -> dict:
+        data = self.load()
+        return data.get(folder_id, {}).get("transposed_message_ids", {})
+
+    def mark_transpositions_synced(self, folder_id: str, transposed_message_ids: dict, metadata=None) -> None:
+        data = self.load()
+        existing = data.get(folder_id, {})
+        if folder_id in data:
+            data[folder_id]["transposed_message_ids"] = transposed_message_ids
+        else:
+            data[folder_id] = {
+                "message_id": existing.get("message_id"),
+                "arrangement_txt_link": existing.get("arrangement_txt_link"),
+                "transposed_message_ids": transposed_message_ids,
+                "music_name": metadata.name if metadata else "Desconhecido",
+                "status": "success",
+            }
+            if metadata:
+                data[folder_id]["artist"] = metadata.artist
+                data[folder_id]["key"] = metadata.key
+                data[folder_id]["bpm"] = metadata.bpm
+                data[folder_id]["compass"] = metadata.compass
+                data[folder_id]["elite"] = metadata.elite
+                data[folder_id]["instrument"] = metadata.instrument
+        self.save(data)
+
     def mark_error(self, folder_id: str, error_msg: str, metadata=None) -> None:
         data = self.load()
         existing = data.get(folder_id, {})
