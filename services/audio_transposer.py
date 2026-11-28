@@ -62,6 +62,7 @@ def encode_wav_to_mp3(wav_path: str, bitrate_kbps: int = DEFAULT_MP3_BITRATE_KBP
         "-y",
         "-i", wav_path,
         "-vn",
+        "-map_metadata", "-1",
         "-acodec", "libmp3lame",
         "-b:a", f"{bitrate_kbps}k",
         "-f", "mp3",

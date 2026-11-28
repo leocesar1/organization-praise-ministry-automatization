@@ -134,7 +134,6 @@ class TelegramBot:
             media=content,
             title=title,
             caption=caption,
-            performer=metadata.artist if metadata else None,
             parse_mode="MarkdownV2"
         )
 
