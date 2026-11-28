@@ -80,10 +80,24 @@ class TelegramBot:
         metadata: MusicMetadata,
         target_key: str,
         main_audio_link: str = None,
+        map_url: str = None,
+        regions: list = None,
     ) -> str:
         caption = f"🎶 Música: *{self.escape_markdown(metadata.name)}*\n"
         caption += f"🎤 Intérprete: *{self.escape_markdown(metadata.artist)}*\n"
         caption += f"🎹 Tom: *{self.escape_markdown(target_key)}* _\\(Original: {self.escape_markdown(metadata.key)}\\)_\n"
+
+        if regions:
+            caption += f"\n📋 *Estrutura / Arranjo:*\n"
+            for region in regions:
+                minutos = int(region.start_seconds) // 60
+                segundos = int(region.start_seconds) % 60
+                time_str = f"{minutos:02d}:{segundos:02d}"
+                caption += f"`{time_str}` {self.escape_markdown(region.name)}\n"
+
+        if map_url:
+            caption += f"\n📋 *[Baixar Mapa Harmônico]({map_url})*\n"
+
         if main_audio_link:
             caption += f"\n🔙 *[Voltar ao Post Original]({main_audio_link})*\n"
         return caption
@@ -181,6 +195,8 @@ class TelegramBot:
         target_key: str,
         files: Dict[str, bytes],
         main_audio_link: str = None,
+        map_url: str = None,
+        regions: list = None,
     ) -> int:
         """Envia um grupo de áudios transpostos para uma tonalidade no tópico auxiliar."""
         if not files:
@@ -194,7 +210,13 @@ class TelegramBot:
         is_first = True
         for filename, content in files.items():
             caption = (
-                self.make_transposed_caption(metadata, target_key, main_audio_link=main_audio_link)
+                self.make_transposed_caption(
+                    metadata,
+                    target_key,
+                    main_audio_link=main_audio_link,
+                    map_url=map_url,
+                    regions=regions,
+                )
                 if is_first
                 else None
             )

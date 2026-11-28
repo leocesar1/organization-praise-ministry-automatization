@@ -127,6 +127,19 @@ class TestTelegramAndStorageTranspositions(unittest.TestCase):
         self.assertNotIn("-5", caption)
         self.assertNotIn("+2", caption)
 
+        region = MagicMock(start_seconds=65.0, name="Refrão")
+        transposed_caption = bot.make_transposed_caption(
+            meta,
+            target_key="D",
+            main_audio_link="https://t.me/c/123456/42",
+            map_url="https://1drv.ms/map",
+            regions=[region],
+        )
+        self.assertIn("Estrutura / Arranjo:", transposed_caption)
+        self.assertIn("01:05", transposed_caption)
+        self.assertIn("Baixar Mapa Harmônico", transposed_caption)
+        self.assertIn("Voltar ao Post Original", transposed_caption)
+
     @patch("services.telegram.get_Credentials")
     def test_send_transposed_group_uses_transposed_topic(self, mock_creds):
         mock_creds.return_value = {
@@ -207,6 +220,9 @@ class TestTelegramAndStorageTranspositions(unittest.TestCase):
         self.assertEqual(mock_bot.send_transposed_group.call_count, 10)
         mock_storage.mark_transpositions_synced.assert_called_once()
         mock_bot.edit_message_caption.assert_called_once()
+        _, send_kwargs = mock_bot.send_transposed_group.call_args
+        self.assertEqual(send_kwargs["map_url"], "https://1drv.ms/map")
+        self.assertEqual(send_kwargs["regions"], [])
 
 
 if __name__ == "__main__":

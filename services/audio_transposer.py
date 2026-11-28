@@ -8,7 +8,7 @@ from typing import Dict
 logger = logging.getLogger(__name__)
 
 DEFAULT_MP3_BITRATE_KBPS = 96
-DEFAULT_MAX_WORKERS = min(4, os.cpu_count() or 2)
+DEFAULT_MAX_WORKERS = min(12, os.cpu_count() or 4)
 
 
 def _rubberband_available() -> bool:
@@ -134,14 +134,14 @@ def transpose_renders_for_semitones(
     results: Dict[int, Dict[str, bytes]] = {st: {} for st in semitones_list}
 
     with tempfile.TemporaryDirectory() as tmpdir:
+        decode_jobs = []
         jobs = []
         for idx, (filename, content) in enumerate(render_files.items()):
             stem, _ = os.path.splitext(filename)
             mp3_name = f"{stem}.mp3"
 
             in_wav = os.path.join(tmpdir, f"src_{idx}.wav")
-            logger.info(f"Decodificando '{filename}' para transposição...")
-            decode_to_wav(content, in_wav)
+            decode_jobs.append((filename, content, in_wav))
 
             for st in semitones_list:
                 if st == 0:
@@ -150,6 +150,11 @@ def transpose_renders_for_semitones(
                 out_wav = os.path.join(tmpdir, f"out_{idx}_{st}.wav")
                 jobs.append((st, mp3_name, in_wav, out_wav))
 
+        def _decode_job(item: tuple[str, bytes, str]) -> None:
+            fname, raw_bytes, wav_path = item
+            logger.info(f"Decodificando '{fname}' para transposição...")
+            decode_to_wav(raw_bytes, wav_path)
+
         def _process_job(job: tuple[int, str, str, str]) -> tuple[int, str, bytes]:
             st, mp3_name, in_wav, out_wav = job
             transpose_wav_file(in_wav, out_wav, st, fine=fine)
@@ -157,6 +162,7 @@ def transpose_renders_for_semitones(
             return st, mp3_name, mp3_bytes
 
         with ThreadPoolExecutor(max_workers=max_workers) as executor:
+            list(executor.map(_decode_job, decode_jobs))
             for st, mp3_name, mp3_bytes in executor.map(_process_job, jobs):
                 results[st][mp3_name] = mp3_bytes
 

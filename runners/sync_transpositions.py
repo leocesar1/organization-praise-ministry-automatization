@@ -1,4 +1,5 @@
 import argparse
+from concurrent.futures import ThreadPoolExecutor, as_completed
 import logging
 from tqdm import tqdm
 from core.chord_theory import get_transposition_targets
@@ -67,6 +68,8 @@ def sync_transpositions_for_folder(
 
     main_msg_id = existing_entry.get("message_id")
     main_audio_link = bot.build_message_link(main_msg_id) if main_msg_id else None
+    map_url = existing_entry.get("arrangement_txt_link") or existing_entry.get("arrangement_message_id")
+    regions = _load_regions_if_available(onedrive, folder_id)
 
     transposed_msg_ids: dict[str, int] = {}
     transposed_links: dict[str, str] = {}
@@ -82,6 +85,8 @@ def sync_transpositions_for_folder(
             target_key=target_key,
             files=files_for_key,
             main_audio_link=main_audio_link,
+            map_url=map_url,
+            regions=regions,
         )
         transposed_msg_ids[target_key] = msg_id
         transposed_links[target_key] = bot.build_message_link(msg_id)
@@ -94,8 +99,6 @@ def sync_transpositions_for_folder(
 
     if main_msg_id:
         try:
-            map_url = existing_entry.get("arrangement_txt_link") or existing_entry.get("arrangement_message_id")
-            regions = _load_regions_if_available(onedrive, folder_id)
             new_caption = bot.make_caption(
                 metadata,
                 map_url=map_url,
@@ -119,18 +122,20 @@ def main(
     force_update: bool = False,
     bitrate_kbps: int = 96,
     fine: bool = False,
+    music_workers: int = 2,
 ):
     onedrive = OneDriveClient()
     onedrive.authenticate()
 
     bot = TelegramBot()
     storage = OneDriveStorage(onedrive)
+    storage.load()  # pré-carrega o cache antes de iniciar threads
 
     logger.info("Recuperando lista de pastas do OneDrive...")
     music_list = onedrive.get_file_list()
-    processed = 0
 
-    for item in tqdm(music_list, desc="Sincronizando transposições"):
+    candidates = []
+    for item in music_list:
         if "file" in item:
             continue
 
@@ -142,9 +147,23 @@ def main(
         if folder and folder.lower() not in item_name.lower():
             continue
 
-        result = sync_transpositions_for_folder(
-            folder_id=item_id,
-            folder_name=item_name,
+        candidates.append((item_id, item_name))
+        if folder_id:
+            break
+
+    if test_mode:
+        candidates = candidates[:1]
+    elif limit:
+        candidates = candidates[:limit]
+
+    processed = 0
+    workers = 1 if len(candidates) <= 1 else max(1, music_workers)
+
+    def _run_folder(item_tuple: tuple[str, str]) -> dict[str, int]:
+        fid, fname = item_tuple
+        return sync_transpositions_for_folder(
+            folder_id=fid,
+            folder_name=fname,
             onedrive=onedrive,
             bot=bot,
             storage=storage,
@@ -153,17 +172,15 @@ def main(
             bitrate_kbps=bitrate_kbps,
             fine=fine,
         )
-        if result:
-            processed += 1
 
-        if folder_id:
-            break
-        if test_mode and processed >= 1:
-            logger.info("Modo teste: 1 música processada. Encerrando.")
-            break
-        if limit and processed >= limit:
-            logger.info(f"Limite de {limit} músicas atingido.")
-            break
+    with ThreadPoolExecutor(max_workers=workers) as executor:
+        futures = [executor.submit(_run_folder, c) for c in candidates]
+        for future in tqdm(as_completed(futures), total=len(futures), desc="Sincronizando transposições"):
+            try:
+                if future.result():
+                    processed += 1
+            except Exception as e:
+                logger.error(f"Erro ao processar transposição em thread: {e}")
 
     logger.info(f"Concluído! {processed} música(s) transposta(s).")
 
@@ -175,6 +192,7 @@ if __name__ == "__main__":
     parser.add_argument("--range", type=int, default=5, help="Quantidade de semitons acima e abaixo (padrão: 5)")
     parser.add_argument("--bitrate", type=int, default=96, help="Bitrate MP3 em kbps (padrão: 96)")
     parser.add_argument("--fine", action="store_true", help="Usa motor R3 de alta qualidade (mais lento)")
+    parser.add_argument("--workers", type=int, default=2, help="Quantidade de músicas processadas em paralelo (padrão: 2)")
     parser.add_argument("--folder", type=str, default=None, help="Filtra e processa apenas uma pasta pelo nome")
     parser.add_argument("--folder-id", type=str, default=None, help="Processa uma pasta específica pelo ID exato")
     parser.add_argument("--force", action="store_true", help="Força o reenvio mesmo se já sincronizado")
@@ -189,4 +207,5 @@ if __name__ == "__main__":
         force_update=args.force,
         bitrate_kbps=args.bitrate,
         fine=args.fine,
+        music_workers=args.workers,
     )
