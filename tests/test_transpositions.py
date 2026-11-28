@@ -167,6 +167,39 @@ class TestTelegramAndStorageTranspositions(unittest.TestCase):
         _, kwargs = bot.bot.send_media_group.call_args
         self.assertEqual(kwargs["message_thread_id"], 99)
 
+    @patch("services.telegram.time.sleep")
+    @patch("services.telegram.get_Credentials")
+    def test_telegram_429_rate_limit_retries_after_sleep(self, mock_creds, mock_sleep):
+        import telebot
+
+        mock_creds.return_value = {
+            "telegram": {
+                "token": {"praiseMinistryBot": "123:ABC"},
+                "chat_id": -100123456,
+                "message_thread_id": 10,
+                "transposed_topic_id": 99,
+            }
+        }
+        bot = TelegramBot()
+        err_429 = telebot.apihelper.ApiTelegramException(
+            function_name="sendMediaGroup",
+            result=MagicMock(status_code=429, text='{"error_code":429,"description":"Too Many Requests: retry after 21","parameters":{"retry_after":21}}'),
+            result_json={
+                "error_code": 429,
+                "description": "Too Many Requests: retry after 21",
+                "parameters": {"retry_after": 21},
+            },
+        )
+        bot.bot = MagicMock()
+        bot.bot.send_media_group.side_effect = [err_429, [MagicMock(message_id=777)]]
+
+        meta = MusicMetadata(name="Consagração", artist="Artista", key="G", bpm=70.0, compass="4/4", elite=False)
+        msg_id = bot.send_transposed_group(metadata=meta, target_key="A", files={"Mix.mp3": b"123"})
+
+        self.assertEqual(msg_id, 777)
+        mock_sleep.assert_called_once_with(22)
+        self.assertEqual(bot.bot.send_media_group.call_count, 2)
+
     def test_storage_mark_transpositions_preserves_existing_fields(self):
         mock_onedrive = MagicMock()
         storage = OneDriveStorage(mock_onedrive)

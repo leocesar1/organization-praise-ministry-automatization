@@ -1,4 +1,6 @@
 import os
+import re
+import time
 import telebot
 import logging
 from typing import Dict, List
@@ -25,6 +27,31 @@ class TelegramBot:
         """Gera o link direto do Telegram para uma mensagem específica do grupo."""
         chat_clean = str(self.chat_id).replace("-100", "")
         return f"https://t.me/c/{chat_clean}/{message_id}"
+
+    def _call_with_retry(self, func, *args, max_retries: int = 5, **kwargs):
+        """Executa chamada à API do Telegram tratando rate limit (429 Too Many Requests)."""
+        for attempt in range(max_retries + 1):
+            try:
+                return func(*args, **kwargs)
+            except telebot.apihelper.ApiTelegramException as e:
+                is_rate_limit = getattr(e, "error_code", None) == 429 or "429" in str(e)
+                if not is_rate_limit or attempt >= max_retries:
+                    raise
+
+                retry_after = None
+                result_json = getattr(e, "result_json", None)
+                if isinstance(result_json, dict):
+                    retry_after = result_json.get("parameters", {}).get("retry_after")
+                if retry_after is None:
+                    match = re.search(r"retry after (\d+)", str(e), re.IGNORECASE)
+                    retry_after = int(match.group(1)) if match else 10
+
+                wait_seconds = int(retry_after) + 1
+                logger.warning(
+                    f"⏳ Telegram rate limit (429). Aguardando {wait_seconds}s antes de tentar novamente "
+                    f"(tentativa {attempt + 1}/{max_retries})..."
+                )
+                time.sleep(wait_seconds)
 
     def escape_markdown(self, text: str) -> str:
         """Escapes markdown v2 reserved characters."""
@@ -179,7 +206,8 @@ class TelegramBot:
             audio_medias = audio_medias[:10]
 
         # --- Envia como grupo ---
-        result = self.bot.send_media_group(
+        result = self._call_with_retry(
+            self.bot.send_media_group,
             self.chat_id,
             media=audio_medias,
             timeout=900,
@@ -234,7 +262,8 @@ class TelegramBot:
             logger.warning("Mais de 10 arquivos. Enviando apenas os 10 primeiros no mesmo grupo.")
             audio_medias = audio_medias[:10]
 
-        result = self.bot.send_media_group(
+        result = self._call_with_retry(
+            self.bot.send_media_group,
             self.chat_id,
             media=audio_medias,
             timeout=900,
@@ -274,7 +303,8 @@ class TelegramBot:
 
     def send_text_message(self, text: str, message_thread_id: int) -> int:
         """Sends a text message and returns the message_id."""
-        msg = self.bot.send_message(
+        msg = self._call_with_retry(
+            self.bot.send_message,
             self.chat_id,
             text,
             parse_mode="MarkdownV2",
@@ -284,7 +314,8 @@ class TelegramBot:
 
     def edit_text_message(self, message_id: int, text: str) -> None:
         """Edits an existing text message."""
-        self.bot.edit_message_text(
+        self._call_with_retry(
+            self.bot.edit_message_text,
             text,
             chat_id=self.chat_id,
             message_id=message_id,
@@ -293,7 +324,8 @@ class TelegramBot:
 
     def edit_message_caption(self, message_id: int, caption: str) -> None:
         """Edits the caption of an existing message (like the first audio in a media group)."""
-        self.bot.edit_message_caption(
+        self._call_with_retry(
+            self.bot.edit_message_caption,
             chat_id=self.chat_id,
             message_id=message_id,
             caption=caption,
