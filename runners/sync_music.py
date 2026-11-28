@@ -35,12 +35,6 @@ def process_single_folder(
                 sync_arrangement_for_folder(folder_id, folder_name, onedrive, bot, storage, force_update=False)
             except Exception as e:
                 logger.error(f"Erro ao sincronizar arranjo complementar para {folder_name}: {e}")
-        if with_transpositions:
-            try:
-                from runners.sync_transpositions import sync_transpositions_for_folder
-                sync_transpositions_for_folder(folder_id, folder_name, onedrive, bot, storage, force_update=False)
-            except Exception as e:
-                logger.error(f"Erro ao sincronizar transposições complementares para {folder_name}: {e}")
         return False
 
     try:

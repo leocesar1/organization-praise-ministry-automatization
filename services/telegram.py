@@ -51,6 +51,13 @@ class TelegramBot:
         
         if metadata.elite:
             caption += f"🏆 Elite: ✅\n"
+        
+        if transposed_links:
+            links_str = " · ".join(
+                f"[{self.escape_markdown(key_name)}]({url})"
+                for key_name, url in transposed_links.items()
+            )
+            caption += f"\n🎸 *Outros Tons:*\n{links_str}\n"
             
         if metadata.instrument:
             caption += f"🎸 Instrumento: *{self.escape_markdown(metadata.instrument)}*\n"
@@ -66,12 +73,7 @@ class TelegramBot:
         if map_url:
             caption += f"\n📋 *[Baixar Mapa Harmônico]({map_url})*\n"
 
-        if transposed_links:
-            links_str = " · ".join(
-                f"[{self.escape_markdown(key_name)}]({url})"
-                for key_name, url in transposed_links.items()
-            )
-            caption += f"\n🎸 *Instrumentos:*\n{links_str}\n"
+        
             
         return caption
 

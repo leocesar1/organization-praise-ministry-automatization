@@ -1,4 +1,6 @@
 import os
+import threading
+import time
 import msal
 import requests
 import logging
@@ -26,39 +28,66 @@ class OneDriveClient:
             token_cache=self.token_cache
         )
         self.access_token = None
+        self._token_expires_at = 0.0
+        self._auth_lock = threading.Lock()
         self.base_url = "https://graph.microsoft.com/v1.0"
 
-    def authenticate(self) -> None:
-        """Authenticate using Device Code Flow if needed."""
-        accounts = self.app.get_accounts()
-        result = None
-        
-        if accounts:
-            logger.info("Tentando usar token cacheado...")
-            result = self.app.acquire_token_silent(self.scopes, account=accounts[0])
+    def authenticate(self, force_refresh: bool = False) -> None:
+        """Authenticate using Device Code Flow or refresh silently if needed."""
+        with self._auth_lock:
+            if not force_refresh and self.access_token and time.time() < (self._token_expires_at - 300):
+                return
+
+            accounts = self.app.get_accounts()
+            result = None
             
-        if not result:
-            logger.info("Nenhum token válido encontrado. Iniciando Device Code Flow...")
-            flow = self.app.initiate_device_flow(scopes=self.scopes)
-            if "user_code" not in flow:
-                raise ValueError("Falha ao iniciar Device Flow: %s" % flow)
+            if accounts:
+                logger.info("Atualizando/obtendo token OneDrive silenciosamente...")
+                result = self.app.acquire_token_silent(
+                    self.scopes,
+                    account=accounts[0],
+                    force_refresh=force_refresh,
+                )
                 
-            print(flow["message"])
-            result = self.app.acquire_token_by_device_flow(flow)
-            
-        if "access_token" in result:
-            self.access_token = result["access_token"]
-            with open(self.cache_file, "w") as f:
-                f.write(self.token_cache.serialize())
-            logger.info("✅ OneDrive autenticado com sucesso.")
-        else:
-            raise Exception("Falha na autenticação: " + str(result.get("error_description", result)))
+            if not result:
+                logger.info("Nenhum token válido encontrado. Iniciando Device Code Flow...")
+                flow = self.app.initiate_device_flow(scopes=self.scopes)
+                if "user_code" not in flow:
+                    raise ValueError("Falha ao iniciar Device Flow: %s" % flow)
+                    
+                print(flow["message"])
+                result = self.app.acquire_token_by_device_flow(flow)
+                
+            if "access_token" in result:
+                self.access_token = result["access_token"]
+                self._token_expires_at = time.time() + int(result.get("expires_in", 3600))
+                with open(self.cache_file, "w") as f:
+                    f.write(self.token_cache.serialize())
+                logger.info("✅ OneDrive autenticado com sucesso.")
+            else:
+                raise Exception("Falha na autenticação: " + str(result.get("error_description", result)))
 
     @property
     def headers(self) -> Dict[str, str]:
-        if not self.access_token:
+        if not self.access_token or time.time() >= (self._token_expires_at - 300):
             self.authenticate()
         return {"Authorization": f"Bearer {self.access_token}"}
+
+    def _request(self, method: str, url: str, **kwargs) -> requests.Response:
+        """Executa requisição HTTP com renovação automática de token em caso de 401."""
+        extra_headers = kwargs.pop("headers", {})
+        req_headers = self.headers.copy()
+        req_headers.update(extra_headers)
+        response = requests.request(method, url, headers=req_headers, **kwargs)
+
+        if response.status_code == 401:
+            logger.warning("Token OneDrive expirado (401). Renovando e tentando novamente...")
+            self.authenticate(force_refresh=True)
+            req_headers = self.headers.copy()
+            req_headers.update(extra_headers)
+            response = requests.request(method, url, headers=req_headers, **kwargs)
+
+        return response
 
     def get_file_list(self, path_id: str = "A9BCF86E0D3403C2!367937") -> List[Dict[str, Any]]:
         """List all items in the given folder."""
@@ -66,7 +95,7 @@ class OneDriveClient:
         result = []
         
         while url:
-            response = requests.get(url, headers=self.headers)
+            response = self._request("GET", url)
             response.raise_for_status()
             data = response.json()
             result.extend(data.get("value", []))
@@ -77,7 +106,7 @@ class OneDriveClient:
     def get_item(self, item_id: str) -> Dict[str, Any]:
         """Obtém os detalhes e metadados de um item específico por seu ID."""
         url = f"{self.base_url}/me/drive/items/{item_id}"
-        response = requests.get(url, headers=self.headers)
+        response = self._request("GET", url)
         response.raise_for_status()
         return response.json()
 
@@ -86,7 +115,7 @@ class OneDriveClient:
         all_children = []
         
         while url:
-            response = requests.get(url, headers=self.headers)
+            response = self._request("GET", url)
             response.raise_for_status()
             data = response.json()
             all_children.extend(data.get("value", []))
@@ -100,7 +129,7 @@ class OneDriveClient:
     def download_file(self, file_id: str) -> bytes:
         """Download file content by its ID."""
         url = f"{self.base_url}/me/drive/items/{file_id}/content"
-        response = requests.get(url, headers=self.headers, allow_redirects=True)
+        response = self._request("GET", url, allow_redirects=True)
         response.raise_for_status()
         return response.content
 
@@ -159,7 +188,7 @@ class OneDriveClient:
         """Rename an item in OneDrive."""
         url = f"{self.base_url}/me/drive/items/{item_id}"
         payload = {"name": new_name}
-        response = requests.patch(url, headers=self.headers, json=payload)
+        response = self._request("PATCH", url, json=payload)
         response.raise_for_status()
 
     def get_or_create_folder(self, folder_name: str, parent_id: str = "A9BCF86E0D3403C2!367937") -> str:
@@ -175,7 +204,7 @@ class OneDriveClient:
             "folder": {},
             "@microsoft.graph.conflictBehavior": "rename"
         }
-        response = requests.post(url, headers=self.headers, json=payload)
+        response = self._request("POST", url, json=payload)
         response.raise_for_status()
         return response.json()["id"]
 
@@ -186,10 +215,12 @@ class OneDriveClient:
         folder_id = self.get_or_create_folder("mapas", parent_id=parent_id)
         
         url = f"{self.base_url}/me/drive/items/{folder_id}:/{filename}:/content"
-        headers = self.headers.copy()
-        headers["Content-Type"] = "text/plain; charset=utf-8"
-        
-        response = requests.put(url, headers=headers, data=content.encode("utf-8"))
+        response = self._request(
+            "PUT",
+            url,
+            headers={"Content-Type": "text/plain; charset=utf-8"},
+            data=content.encode("utf-8"),
+        )
         response.raise_for_status()
         
         data = response.json()
@@ -202,10 +233,12 @@ class OneDriveClient:
         folder_id = self.get_or_create_folder("mapas", parent_id=parent_id)
         
         url = f"{self.base_url}/me/drive/items/{folder_id}:/{filename}:/content"
-        headers = self.headers.copy()
-        headers["Content-Type"] = "application/json; charset=utf-8"
-        
-        response = requests.put(url, headers=headers, data=content.encode("utf-8"))
+        response = self._request(
+            "PUT",
+            url,
+            headers={"Content-Type": "application/json; charset=utf-8"},
+            data=content.encode("utf-8"),
+        )
         response.raise_for_status()
         
         data = response.json()
@@ -219,18 +252,23 @@ class OneDriveClient:
         # Se for menor que 4MB, faz upload simples direto
         if len(content) < 4 * 1024 * 1024:
             url = f"{self.base_url}/me/drive/items/{folder_id}:/{filename}:/content"
-            headers = self.headers.copy()
-            headers["Content-Type"] = "application/octet-stream"
-            response = requests.put(url, headers=headers, data=content)
+            response = self._request(
+                "PUT",
+                url,
+                headers={"Content-Type": "application/octet-stream"},
+                data=content,
+            )
             response.raise_for_status()
             data = response.json()
             return data.get("webUrl", "")
 
         # Para arquivos >= 4MB, cria sessão de upload chunked
         create_session_url = f"{self.base_url}/me/drive/items/{folder_id}:/{filename}:/createUploadSession"
-        session_resp = requests.post(create_session_url, headers=self.headers, json={
-            "item": {"@microsoft.graph.conflictBehavior": "replace"}
-        })
+        session_resp = self._request(
+            "POST",
+            create_session_url,
+            json={"item": {"@microsoft.graph.conflictBehavior": "replace"}},
+        )
         session_resp.raise_for_status()
         upload_url = session_resp.json()["uploadUrl"]
 
