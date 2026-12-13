@@ -16,6 +16,7 @@ def process_single_folder(
     bot: TelegramBot,
     storage: OneDriveStorage,
     with_arrangement: bool = True,
+    with_transpositions: bool = True,
     force: bool = False
 ) -> bool:
     """Processa uma única pasta/música. Retorna True se enviada com sucesso, False caso contrário."""
@@ -34,6 +35,12 @@ def process_single_folder(
                 sync_arrangement_for_folder(folder_id, folder_name, onedrive, bot, storage, force_update=False)
             except Exception as e:
                 logger.error(f"Erro ao sincronizar arranjo complementar para {folder_name}: {e}")
+        if with_transpositions:
+            try:
+                from runners.sync_transpositions import sync_transpositions_for_folder
+                sync_transpositions_for_folder(folder_id, folder_name, onedrive, bot, storage, force_update=False)
+            except Exception as e:
+                logger.error(f"Erro ao sincronizar transposições complementares para {folder_name}: {e}")
         return False
 
     try:
@@ -57,6 +64,19 @@ def process_single_folder(
         if message_id:
             storage.mark_synced(folder_id, message_id, metadata=metadata)
             logger.info(f"✅ {metadata.name} enviada com sucesso (msg_id={message_id})")
+            if with_transpositions:
+                try:
+                    from runners.sync_transpositions import sync_transpositions_for_folder
+                    sync_transpositions_for_folder(
+                        folder_id,
+                        folder_name,
+                        onedrive,
+                        bot,
+                        storage,
+                        force_update=force,
+                    )
+                except Exception as e:
+                    logger.error(f"Erro ao sincronizar transposições para {metadata.name}: {e}")
             return True
         else:
             logger.error(f"❌ Falha ao enviar para o Telegram: {folder_name}")
@@ -70,8 +90,17 @@ def process_single_folder(
             logger.error(f"Não foi possível salvar o erro no database: {inner_e}")
         return False
 
-def main(test_mode: bool = False, limit: int = None, no_arrangement: bool = False, folder: str = None, folder_id: str = None, force: bool = False):
+def main(
+    test_mode: bool = False,
+    limit: int = None,
+    no_arrangement: bool = False,
+    no_transpositions: bool = False,
+    folder: str = None,
+    folder_id: str = None,
+    force: bool = False,
+):
     with_arrangement = not no_arrangement
+    with_transpositions = not no_transpositions
     onedrive = OneDriveClient()
     onedrive.authenticate()
     
@@ -102,6 +131,7 @@ def main(test_mode: bool = False, limit: int = None, no_arrangement: bool = Fals
             bot=bot,
             storage=storage,
             with_arrangement=with_arrangement,
+            with_transpositions=with_transpositions,
             force=force
         )
         if success:
@@ -124,6 +154,7 @@ if __name__ == "__main__":
     parser.add_argument("--test", action="store_true", help="Processa apenas 1 música (modo teste)")
     parser.add_argument("--limit", type=int, default=None, help="Processa no máximo N músicas")
     parser.add_argument("--no-arrangement", action="store_true", help="Não sincroniza o mapa de arranjo (.rpp)")
+    parser.add_argument("--no-transpositions", action="store_true", help="Não gera nem envia áudios em tonalidades alteradas")
     parser.add_argument("--folder", type=str, default=None, help="Filtra e processa apenas uma pasta específica (pelo nome)")
     parser.add_argument("--folder-id", type=str, default=None, help="Processa uma pasta específica pelo ID exato")
     parser.add_argument("--force", action="store_true", help="Força a atualização mesmo se já sincronizada")
@@ -133,6 +164,7 @@ if __name__ == "__main__":
         test_mode=args.test,
         limit=args.limit,
         no_arrangement=args.no_arrangement,
+        no_transpositions=args.no_transpositions,
         folder=args.folder,
         folder_id=args.folder_id,
         force=args.force

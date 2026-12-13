@@ -86,6 +86,7 @@ def _compress_to_bitrate(content: bytes, bitrate_kbps: int) -> bytes:
         "-y",                          # sobrescreve sem perguntar
         "-i", "pipe:0",                # lê da stdin
         "-vn",                         # remove vídeo/capa
+        "-map_metadata", "-1",         # remove tags ID3 antigas
         "-acodec", "libmp3lame",       # codec MP3
         "-b:a", f"{bitrate_kbps}k",   # bitrate alvo
         "-f", "mp3",                   # formato de saída

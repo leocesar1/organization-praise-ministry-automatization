@@ -1,10 +1,16 @@
 import re
 import unicodedata
+from unidecode import unidecode
 from core.models import MusicMetadata
 
 INSTRUMENTS = {
-    "baixo", "bateria", "guitarra", "teclado", "violão",
-    "vocal", "voz", "piano", "contrabaixo", "percussão", "acústico"
+    "baixo", "bateria", "guitarra", "teclado", "violao",
+    "vocal", "voz", "vozes", "piano", "contrabaixo", "percussao", "acustico",
+    "back", "backing", "soprano", "tenor", "contralto", "baritono",
+    "mix", "geral", "mix geral", "vs", "playback", "guia", "guias",
+    "click", "metronomo", "metais", "cordas", "strings", "sax",
+    "trompete", "trombone", "synth", "pad", "pads", "loop", "loops",
+    "violino", "cello", "flauta", "banda", "todos"
 }
 
 def normalize_compass(compass: str) -> str:
@@ -23,8 +29,10 @@ def parse_music_metadata(folder_name: str) -> MusicMetadata:
     """
     segments = [s.strip() for s in folder_name.split(" _ ")]
     
-    first = segments[0].strip().lower()
-    is_pattern_b = first in INSTRUMENTS
+    first_normalized = unidecode(segments[0].strip()).lower()
+    # Padrão B tem 6+ segmentos (Instrumento _ Nome _ Tom _ Artista _ BPM _ Compasso)
+    # ou começa com um instrumento/voz conhecido
+    is_pattern_b = len(segments) >= 6 or first_normalized in INSTRUMENTS
     
     instrument = None
     if is_pattern_b:
@@ -46,7 +54,7 @@ def parse_music_metadata(folder_name: str) -> MusicMetadata:
         compass_str = "4/4" # fallback
     else:
         # Fallback genérico para menos segmentos
-        name_segment = segments[0]
+        name_segment = segments[0] if len(segments) > 0 else ""
         key = segments[1] if len(segments) > 1 else ""
         artist = segments[2] if len(segments) > 2 else ""
         bpm_str = segments[3] if len(segments) > 3 else "0BPM"
