@@ -31,11 +31,30 @@ echo "Caminho: $PASTA_ESCOLHIDA"
 
 osascript -e "display notification \"Iniciando upload para o OneDrive...\" with title \"Upload em Andamento\" subtitle \"$NOME_PASTA\""
 
-# 3. Executa o upload para o OneDrive (cria a pasta remota e sobe recursivamente)
+# 3. Prepara diretório temporário de staging (compacta subdiretório "0 _ Multitracks*" em .zip e não envia o original)
 UPLOAD_LOG=$(mktemp /tmp/upload_music.XXXXXX.log)
-trap 'rm -f "$UPLOAD_LOG"' EXIT
+STAGING_ROOT=$(mktemp -d /tmp/upload_staging.XXXXXX)
+trap 'rm -rf "$UPLOAD_LOG" "$STAGING_ROOT"' EXIT
 
-REMOTE_FOLDER_ID=$(venv/bin/python -m runners.upload_music --local-path "$PASTA_ESCOLHIDA" 2> "$UPLOAD_LOG" | tr -d '\r\n')
+STAGING_DIR="$STAGING_ROOT/$NOME_PASTA"
+mkdir -p "$STAGING_DIR"
+
+while IFS= read -r -d '' ITEM; do
+    ITEM_NAME=$(basename "$ITEM")
+    if [ -d "$ITEM" ] && [[ "$ITEM_NAME" == "0 _ Multitracks"* ]]; then
+        echo "Compactando '$ITEM_NAME' para ZIP..."
+        if ! (cd "$PASTA_ESCOLHIDA" && zip -rq "$STAGING_DIR/${ITEM_NAME}.zip" "$ITEM_NAME" -x "*.DS_Store"); then
+            echo "Erro ao compactar '$ITEM_NAME'." >&2
+            osascript -e "display alert \"Erro na Compactação\" message \"Falha ao compactar a pasta '$ITEM_NAME' para ZIP.\" as critical"
+            exit 1
+        fi
+    else
+        ln -s "$ITEM" "$STAGING_DIR/$ITEM_NAME"
+    fi
+done < <(find "$PASTA_ESCOLHIDA" -mindepth 1 -maxdepth 1 -print0)
+
+# 4. Executa o upload para o OneDrive a partir do staging (cria a pasta remota e sobe recursivamente)
+REMOTE_FOLDER_ID=$(venv/bin/python -m runners.upload_music --local-path "$STAGING_DIR" 2> "$UPLOAD_LOG" | tr -d '\r\n')
 UPLOAD_STATUS=$?
 
 if [ $UPLOAD_STATUS -ne 0 ] || [ -z "$REMOTE_FOLDER_ID" ]; then
