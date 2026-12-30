@@ -340,15 +340,12 @@ def transpose_key(key: str, semitones: int) -> str:
         return ""
 
     cleaned = key.strip()
-    is_minor = cleaned.endswith("m") and not cleaned.endswith("maj")
-    root_part = cleaned[:-1] if is_minor else cleaned
-
-    if len(root_part) >= 2 and root_part[1] in ("#", "b"):
-        root_note = root_part[0].upper() + root_part[1]
-    elif root_part:
-        root_note = root_part[0].upper()
-    else:
+    match = re.match(r"^([A-Ga-g])([#b]?)(m|min|maj|M)?$", cleaned)
+    if not match:
         return ""
+
+    root_note = match.group(1).upper() + match.group(2)
+    is_minor = (match.group(3) or "") in ("m", "min")
 
     pitch = NOTE_TO_PITCH.get(root_note)
     if pitch is None:
@@ -366,13 +363,25 @@ def transpose_key(key: str, semitones: int) -> str:
 
 def get_transposition_targets(
     original_key: str,
-    max_semitones: int = 5,
+    max_semitones: int = 6,
     include_original: bool = True,
 ) -> list[tuple[int, str]]:
-    """Retorna lista ordenada [(semitons, tom_alvo)] de -max_semitones a +max_semitones."""
-    if include_original:
-        offsets = list(range(-max_semitones, max_semitones + 1))
+    """Retorna lista ordenada [(semitons, tom_alvo)].
+
+    Para `max_semitones >= 6` (padrão), cobre todos os 12 tons únicos (-5 a +6 semitons).
+    Para `0 <= max_semitones < 6`, retorna o intervalo simétrico de -max_semitones a +max_semitones.
+    """
+    if max_semitones < 0:
+        return []
+
+    if max_semitones >= 6:
+        low, high = -5, 6
     else:
-        offsets = list(range(-max_semitones, 0)) + list(range(1, max_semitones + 1))
+        low, high = -max_semitones, max_semitones
+
+    if include_original:
+        offsets = list(range(low, high + 1))
+    else:
+        offsets = list(range(low, 0)) + list(range(1, high + 1))
     return [(offset, transpose_key(original_key, offset)) for offset in offsets]
 

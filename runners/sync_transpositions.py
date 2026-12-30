@@ -33,7 +33,7 @@ def sync_transpositions_for_folder(
     onedrive: OneDriveClient,
     bot: TelegramBot,
     storage: OneDriveStorage,
-    max_semitones: int = 5,
+    max_semitones: int = 6,
     force_update: bool = False,
     bitrate_kbps: int = 96,
     fine: bool = False,
@@ -52,7 +52,10 @@ def sync_transpositions_for_folder(
         logger.debug(f"Pula {metadata.name} - transposições já sincronizadas")
         return existing_transposed
 
-    logger.info(f"🎹 Processando transposições (±{max_semitones} st) para '{metadata.name}' (Tom original: {metadata.key})...")
+    logger.info(
+        f"🎹 Processando transposições ({targets[0][0]:+d} a {targets[-1][0]:+d} st, {len(targets)} tons) "
+        f"para '{metadata.name}' (Tom original: {metadata.key})..."
+    )
     render_files = onedrive.get_renders(folder_id)
     if not render_files:
         logger.warning(f"⚠️ Nenhum áudio encontrado em '1 _ Renders' para '{metadata.name}'.")
@@ -116,7 +119,7 @@ def sync_transpositions_for_folder(
 def main(
     test_mode: bool = False,
     limit: int = None,
-    max_semitones: int = 5,
+    max_semitones: int = 6,
     folder: str = None,
     folder_id: str = None,
     force_update: bool = False,
@@ -189,7 +192,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Gera e envia áudios em tonalidades alteradas para o Telegram.")
     parser.add_argument("--test", action="store_true", help="Processa apenas 1 música (modo teste)")
     parser.add_argument("--limit", type=int, default=None, help="Processa no máximo N músicas")
-    parser.add_argument("--range", type=int, default=5, help="Quantidade de semitons acima e abaixo (padrão: 5)")
+    parser.add_argument("--range", type=int, default=6, help="Quantidade de semitons acima e abaixo (padrão: 6, cobre todos os 12 tons)")
     parser.add_argument("--bitrate", type=int, default=96, help="Bitrate MP3 em kbps (padrão: 96)")
     parser.add_argument("--fine", action="store_true", help="Usa motor R3 de alta qualidade (mais lento)")
     parser.add_argument("--workers", type=int, default=2, help="Quantidade de músicas processadas em paralelo (padrão: 2)")

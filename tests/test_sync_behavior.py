@@ -401,6 +401,49 @@ class TestSyncBehavior(unittest.TestCase):
             mock_onedrive.upload_file.assert_any_call("projeto.rpp", b"CONTEUDO_RPP", folder_id="REMOTE_ROOT_ID")
             mock_onedrive.upload_file.assert_any_call("Mix.mp3", b"CONTEUDO_MP3", folder_id="REMOTE_SUB_ID")
 
+    def test_prepare_remote_folder_overwrite_clears_existing_folder(self):
+        """Testa se prepare_remote_folder com overwrite=True limpa a pasta existente no OneDrive."""
+        from runners.upload_music import prepare_remote_folder
+
+        mock_onedrive = MagicMock()
+        mock_onedrive.get_folder_children.return_value = [{"id": "EXISTING_FOLDER_ID", "name": "Musica Teste"}]
+        mock_onedrive.clear_folder.return_value = 3
+
+        result_id = prepare_remote_folder(
+            mock_onedrive,
+            folder_name="Musica Teste",
+            root_parent_id="ROOT_ID",
+            overwrite=True,
+        )
+
+        self.assertEqual(result_id, "EXISTING_FOLDER_ID")
+        mock_onedrive.get_folder_children.assert_called_once_with("ROOT_ID", filter_name="Musica Teste")
+        mock_onedrive.clear_folder.assert_called_once_with("EXISTING_FOLDER_ID")
+        mock_onedrive.get_or_create_folder.assert_not_called()
+
+    def test_get_folder_children_matches_nfd_and_nfc(self):
+        """Testa se get_folder_children encontra pasta NFC no OneDrive mesmo quando buscada em NFD (macOS)."""
+        import unicodedata
+        from unittest.mock import patch
+        from services.onedrive import OneDriveClient
+
+        client = OneDriveClient.__new__(OneDriveClient)
+        client.base_url = "https://graph.microsoft.com/v1.0"
+        client.access_token = "fake_token"
+
+        nfc_name = unicodedata.normalize("NFC", "Tu és Bom _ D _ Nívea Soares")
+        nfd_name = unicodedata.normalize("NFD", "Tu és Bom _ D _ Nívea Soares")
+
+        mock_resp = MagicMock()
+        mock_resp.json.return_value = {"value": [{"id": "FOLDER_NFC_ID", "name": nfc_name}]}
+        mock_resp.raise_for_status.return_value = None
+
+        with patch("services.onedrive.requests.get", return_value=mock_resp):
+            matches = client.get_folder_children("ROOT_ID", filter_name=nfd_name)
+
+        self.assertEqual(len(matches), 1)
+        self.assertEqual(matches[0]["id"], "FOLDER_NFC_ID")
+
 if __name__ == '__main__':
     unittest.main()
 

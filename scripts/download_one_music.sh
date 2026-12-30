@@ -6,6 +6,30 @@
 # Vai para o diretório raiz do projeto
 cd "/Users/marques/Documents/Pessoal/organization-praise-ministry-automatization" || exit 1
 
+notificar() {
+    local mensagem="$1"
+    local titulo="${2:-Download de Música}"
+    local subtitulo="${3:-}"
+    local som="${4:-}"
+    echo "$mensagem"
+
+    local msg_esc="${mensagem//\\/\\\\}"
+    msg_esc="${msg_esc//\"/\\\"}"
+    local tit_esc="${titulo//\\/\\\\}"
+    tit_esc="${tit_esc//\"/\\\"}"
+    local sub_esc="${subtitulo//\\/\\\\}"
+    sub_esc="${sub_esc//\"/\\\"}"
+
+    local script="display notification \"$msg_esc\" with title \"$tit_esc\""
+    if [ -n "$sub_esc" ]; then
+        script="$script subtitle \"$sub_esc\""
+    fi
+    if [ -n "$som" ]; then
+        script="$script sound name \"$som\""
+    fi
+    osascript -e "$script" >/dev/null 2>&1 || true
+}
+
 # Ativa o ambiente virtual
 if [ -f "venv/bin/activate" ]; then
     source venv/bin/activate
@@ -14,7 +38,7 @@ else
     exit 1
 fi
 
-echo "Buscando músicas no OneDrive..."
+notificar "Buscando músicas no OneDrive..." "Download de Música"
 TMP_JSON=$(mktemp /tmp/musicas_download.XXXXXX.json)
 trap 'rm -f "$TMP_JSON"' EXIT
 
@@ -31,7 +55,7 @@ ESCOLHA=$(osascript -l JavaScript scripts/formulario_download_musica.js "$TMP_JS
 
 # 3. Se o usuário cancelou ou fechou, encerra
 if [ -z "$ESCOLHA" ]; then
-    echo "Operação cancelada pelo usuário."
+    notificar "Operação cancelada pelo usuário." "Download de Música"
     exit 0
 fi
 
@@ -48,7 +72,7 @@ fi
 DEST_DIR=$(osascript -l JavaScript scripts/seletor_pasta_download.js)
 
 if [ -z "$DEST_DIR" ]; then
-    echo "Operação cancelada pelo usuário."
+    notificar "Operação cancelada pelo usuário." "Download de Música"
     exit 0
 fi
 
@@ -57,18 +81,18 @@ if [ ! -d "$DEST_DIR" ]; then
     exit 1
 fi
 
-echo "Iniciando download de '$MUSIC_NAME' para '$DEST_DIR'..."
+notificar "Iniciando download de '$MUSIC_NAME' para '$DEST_DIR'..." "Download em Andamento" "$MUSIC_NAME"
 
 # 6. Executa o download da pasta inteira para o diretório escolhido
 DEST_PATH=$(venv/bin/python -m runners.download_music --folder-id "$FOLDER_ID" --dest-dir "$DEST_DIR" | tail -n 1)
 
 STATUS=$?
 if [ $STATUS -eq 0 ] && [ -n "$DEST_PATH" ] && [ -d "$DEST_PATH" ]; then
-    echo "Download concluído em: $DEST_PATH"
+    notificar "Download concluído em: $DEST_PATH" "Download de Música" "$MUSIC_NAME"
 
     # 7. Extrai possíveis arquivos compactados (.zip nativo e .rar via unar) em múltiplas varreduras
     export PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"
-    echo "Verificando arquivos compactados (.zip / .rar) em: $DEST_PATH"
+    notificar "Verificando arquivos compactados (.zip / .rar)..." "Extraindo Arquivos" "$MUSIC_NAME"
     PROCESSED_ARCHIVES=$(mktemp /tmp/processed_archives.XXXXXX)
     trap 'rm -f "$TMP_JSON" "$PROCESSED_ARCHIVES"' EXIT
 
@@ -83,26 +107,27 @@ if [ $STATUS -eq 0 ] && [ -n "$DEST_PATH" ] && [ -d "$DEST_PATH" ]; then
             echo "$ARCHIVE" >> "$PROCESSED_ARCHIVES"
             FOUND_ANY=1
             ARCHIVE_DIR=$(dirname "$ARCHIVE")
+            ARCHIVE_NAME=$(basename "$ARCHIVE")
             ARCHIVE_EXT="${ARCHIVE##*.}"
             ARCHIVE_EXT_LOWER=$(echo "$ARCHIVE_EXT" | tr '[:upper:]' '[:lower:]')
 
             if [ "$ARCHIVE_EXT_LOWER" = "zip" ]; then
-                echo "Extraindo ZIP: $ARCHIVE"
+                notificar "Extraindo ZIP: $ARCHIVE_NAME" "Extraindo Arquivos" "$MUSIC_NAME"
                 if unzip -oq "$ARCHIVE" -d "$ARCHIVE_DIR"; then
                     EXTRACTED_IN_PASS=1
                 else
-                    echo "Aviso: falha ao extrair '$ARCHIVE'." >&2
+                    notificar "Aviso: falha ao extrair '$ARCHIVE_NAME'." "Aviso na Extração" "$MUSIC_NAME" >&2
                 fi
             elif [ "$ARCHIVE_EXT_LOWER" = "rar" ]; then
                 if command -v unar >/dev/null 2>&1; then
-                    echo "Extraindo RAR: $ARCHIVE"
+                    notificar "Extraindo RAR: $ARCHIVE_NAME" "Extraindo Arquivos" "$MUSIC_NAME"
                     if unar -f -o "$ARCHIVE_DIR" "$ARCHIVE"; then
                         EXTRACTED_IN_PASS=1
                     else
-                        echo "Aviso: falha ao extrair '$ARCHIVE'." >&2
+                        notificar "Aviso: falha ao extrair '$ARCHIVE_NAME'." "Aviso na Extração" "$MUSIC_NAME" >&2
                     fi
                 else
-                    echo "Aviso: 'unar' não encontrado no PATH. Instale com 'brew install unar' para extrair '$ARCHIVE'." >&2
+                    notificar "Aviso: 'unar' não encontrado no PATH para extrair '$ARCHIVE_NAME'." "Aviso na Extração" "$MUSIC_NAME" >&2
                 fi
             fi
         done < <(find "$DEST_PATH" -type f \( -iname "*.zip" -o -iname "*.rar" \) -print0)
@@ -113,10 +138,10 @@ if [ $STATUS -eq 0 ] && [ -n "$DEST_PATH" ] && [ -d "$DEST_PATH" ]; then
     done
 
     if [ "$FOUND_ANY" -eq 0 ]; then
-        echo "Nenhum arquivo .zip ou .rar encontrado."
+        notificar "Nenhum arquivo .zip ou .rar encontrado." "Download de Música" "$MUSIC_NAME"
     fi
 
-    osascript -e "display notification \"Pasta completa baixada.\" with title \"Download Concluído!\" subtitle \"$MUSIC_NAME\" sound name \"Glass\""
+    notificar "Pasta completa baixada." "Download Concluído!" "$MUSIC_NAME" "Glass"
     # Abre a pasta baixada diretamente no Finder
     open "$DEST_PATH"
 else

@@ -2,6 +2,7 @@ import os
 import sys
 import argparse
 import logging
+import unicodedata
 from services.onedrive import OneDriveClient
 
 # Garante que os logs saiam em stderr para o stdout ficar limpo para o ID retornado
@@ -32,10 +33,33 @@ def upload_folder_recursive(onedrive: OneDriveClient, local_dir: str, target_par
                 content = f.read()
             onedrive.upload_file(item_name, content, folder_id=target_parent_id)
 
+def prepare_remote_folder(
+    onedrive: OneDriveClient,
+    folder_name: str,
+    root_parent_id: str,
+    overwrite: bool = False,
+) -> str:
+    """Obtém ou cria a pasta remota no OneDrive, limpando o conteúdo antigo se overwrite=True."""
+    if overwrite:
+        existing = onedrive.get_folder_children(root_parent_id, filter_name=folder_name)
+        if existing:
+            remote_folder_id = existing[0]["id"]
+            logger.info(
+                f"🗑️ Pasta '{folder_name}' já existe no OneDrive (ID: {remote_folder_id}). "
+                f"Limpando conteúdo antigo para sobrescrever..."
+            )
+            removed_count = onedrive.clear_folder(remote_folder_id)
+            logger.info(f"🧹 {removed_count} item(ns) antigo(s) removido(s) de '{folder_name}'.")
+            return remote_folder_id
+
+    return onedrive.get_or_create_folder(folder_name, parent_id=root_parent_id)
+
+
 def main():
     parser = argparse.ArgumentParser(description="Faz upload de uma pasta local para a raiz de músicas do OneDrive.")
     parser.add_argument("--local-path", type=str, required=True, help="Caminho completo da pasta local a ser enviada")
     parser.add_argument("--root-parent-id", type=str, default="A9BCF86E0D3403C2!367937", help="ID da pasta raiz de músicas no OneDrive")
+    parser.add_argument("--overwrite", action="store_true", help="Remove o conteúdo existente da pasta no OneDrive antes de enviar")
     args = parser.parse_args()
 
     local_path = os.path.abspath(os.path.expanduser(args.local_path))
@@ -43,14 +67,19 @@ def main():
         logger.error(f"O caminho local não é uma pasta válida: {local_path}")
         sys.exit(1)
 
-    folder_name = os.path.basename(local_path.rstrip(os.sep))
+    folder_name = unicodedata.normalize("NFC", os.path.basename(local_path.rstrip(os.sep)))
     logger.info(f"Iniciando upload da pasta '{folder_name}' para o OneDrive...")
 
     onedrive = OneDriveClient()
     onedrive.authenticate()
 
-    # 1. Cria ou obtém a pasta principal no OneDrive (junto com as demais músicas)
-    remote_folder_id = onedrive.get_or_create_folder(folder_name, parent_id=args.root_parent_id)
+    # 1. Cria ou obtém a pasta principal no OneDrive (sobrescrevendo conteúdo se --overwrite)
+    remote_folder_id = prepare_remote_folder(
+        onedrive,
+        folder_name=folder_name,
+        root_parent_id=args.root_parent_id,
+        overwrite=args.overwrite,
+    )
     logger.info(f"Pasta remota pronta no OneDrive (ID: {remote_folder_id}).")
 
     # 2. Faz o upload recursivo de todo o conteúdo da pasta

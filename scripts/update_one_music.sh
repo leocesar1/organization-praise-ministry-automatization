@@ -6,6 +6,9 @@
 # Vai para o diretório raiz do projeto
 cd "/Users/marques/Documents/Pessoal/organization-praise-ministry-automatization" || exit 1
 
+# Garante ferramentas do Homebrew (ffmpeg, rubberband) no PATH para Atalhos/Automator
+export PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"
+
 # Ativa o ambiente virtual
 if [ -f "venv/bin/activate" ]; then
     source venv/bin/activate

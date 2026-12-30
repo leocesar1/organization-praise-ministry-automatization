@@ -1,4 +1,5 @@
 import os
+import unicodedata
 import msal
 import requests
 import logging
@@ -93,7 +94,11 @@ class OneDriveClient:
             url = data.get("@odata.nextLink")
             
         if filter_name:
-            all_children = [c for c in all_children if c.get("name") == filter_name]
+            target_nfc = unicodedata.normalize("NFC", filter_name)
+            all_children = [
+                c for c in all_children
+                if unicodedata.normalize("NFC", c.get("name", "")) == target_nfc
+            ]
             
         return all_children
 
@@ -161,6 +166,19 @@ class OneDriveClient:
         payload = {"name": new_name}
         response = requests.patch(url, headers=self.headers, json=payload)
         response.raise_for_status()
+
+    def delete_item(self, item_id: str) -> None:
+        """Remove um item (arquivo ou pasta) do OneDrive pelo ID."""
+        url = f"{self.base_url}/me/drive/items/{item_id}"
+        response = requests.delete(url, headers=self.headers)
+        response.raise_for_status()
+
+    def clear_folder(self, folder_id: str) -> int:
+        """Remove todos os itens filhos de uma pasta no OneDrive, preservando o folder_id."""
+        children = self.get_folder_children(folder_id)
+        for child in children:
+            self.delete_item(child["id"])
+        return len(children)
 
     def get_or_create_folder(self, folder_name: str, parent_id: str = "A9BCF86E0D3403C2!367937") -> str:
         """Obtém o ID da pasta, ou a cria se não existir."""

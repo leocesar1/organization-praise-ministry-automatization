@@ -60,6 +60,8 @@ class TestKeyTransposition(unittest.TestCase):
         self.assertEqual(transpose_key("Bm", 2), "C#m")
         self.assertEqual(transpose_key("Am", 5), "Dm")
         self.assertEqual(transpose_key("", 2), "")
+        self.assertEqual(transpose_key("Jesus We Love You", 2), "")
+        self.assertEqual(transpose_key("All is for your glory", 2), "")
 
     def test_get_transposition_targets_range_5(self):
         targets = get_transposition_targets("C", max_semitones=5)
@@ -80,6 +82,66 @@ class TestKeyTransposition(unittest.TestCase):
                 (5, "F"),
             ],
         )
+
+    def test_get_transposition_targets_default_covers_all_12_keys(self):
+        targets_d = get_transposition_targets("D")
+        self.assertEqual(len(targets_d), 12)
+        self.assertEqual(len({key for _, key in targets_d}), 12)
+        self.assertIn((6, "Ab"), targets_d)
+
+        targets_c = get_transposition_targets("C")
+        self.assertEqual(len(targets_c), 12)
+        self.assertEqual(len({key for _, key in targets_c}), 12)
+        self.assertIn((6, "Gb"), targets_c)
+
+        targets_c_7 = get_transposition_targets("C", max_semitones=7)
+        self.assertEqual(len(targets_c_7), 12)
+        self.assertEqual(len({key for _, key in targets_c_7}), 12)
+
+        targets_no_orig = get_transposition_targets("C", include_original=False)
+        self.assertEqual(len(targets_no_orig), 11)
+        self.assertNotIn((0, "C"), targets_no_orig)
+
+    def test_parse_non_standard_folder_names(self):
+        meta_medley = parse_music_metadata(
+            "Silent Night _ Jesus We Love You _ Maverick _ D -88.50BPM _ 4.4"
+        )
+        self.assertEqual(meta_medley.name, "Silent Night / Jesus We Love You")
+        self.assertEqual(meta_medley.artist, "Maverick")
+        self.assertEqual(meta_medley.key, "D")
+        self.assertEqual(meta_medley.bpm, 88.5)
+        self.assertEqual(meta_medley.compass, "4/4")
+        self.assertIsNone(meta_medley.instrument)
+
+        meta_medley_inst = parse_music_metadata(
+            "Baixo _ Silent Night _ Jesus We Love You _ Maverick _ D -88.50BPM _ 4.4"
+        )
+        self.assertEqual(meta_medley_inst.instrument, "Baixo")
+        self.assertEqual(meta_medley_inst.name, "Silent Night / Jesus We Love You")
+        self.assertEqual(meta_medley_inst.artist, "Maverick")
+        self.assertEqual(meta_medley_inst.key, "D")
+        self.assertEqual(meta_medley_inst.bpm, 88.5)
+        self.assertEqual(meta_medley_inst.compass, "4/4")
+
+        meta_medley_sep = parse_music_metadata(
+            "Silent Night _ Jesus We Love You _ Maverick _ D _ 88.50BPM _ 4.4"
+        )
+        self.assertEqual(meta_medley_sep.name, "Silent Night / Jesus We Love You")
+        self.assertEqual(meta_medley_sep.artist, "Maverick")
+        self.assertEqual(meta_medley_sep.key, "D")
+        self.assertEqual(meta_medley_sep.bpm, 88.5)
+        self.assertEqual(meta_medley_sep.compass, "4/4")
+        self.assertIsNone(meta_medley_sep.instrument)
+
+        meta_key_bpm = parse_music_metadata(
+            "Jesus We Love You _ Maverick _ D -88.50BPM _ 4.4"
+        )
+        self.assertEqual(meta_key_bpm.name, "Jesus We Love You")
+        self.assertEqual(meta_key_bpm.artist, "Maverick")
+        self.assertEqual(meta_key_bpm.key, "D")
+        self.assertEqual(meta_key_bpm.bpm, 88.5)
+        self.assertEqual(meta_key_bpm.compass, "4/4")
+        self.assertIsNone(meta_key_bpm.instrument)
 
 
 class TestAudioTransposer(unittest.TestCase):
@@ -224,6 +286,39 @@ class TestTelegramAndStorageTranspositions(unittest.TestCase):
         _, send_kwargs = mock_bot.send_transposed_group.call_args
         self.assertEqual(send_kwargs["map_url"], "https://1drv.ms/map")
         self.assertEqual(send_kwargs["regions"], [])
+
+    @patch("runners.sync_transpositions.transpose_renders_for_semitones")
+    def test_sync_transpositions_default_12_keys_and_medley_name(self, mock_transpose):
+        mock_onedrive = MagicMock()
+        mock_onedrive.get_renders.return_value = {"Baixo.mp3": b"a"}
+        mock_onedrive.get_rpp_file.return_value = (None, None)
+
+        mock_bot = MagicMock()
+        mock_bot.build_message_link.side_effect = lambda mid: f"https://t.me/c/123/{mid}"
+        mock_bot.send_transposed_group.side_effect = list(range(300, 312))
+
+        mock_storage = MagicMock()
+        mock_storage.get_synced_info.return_value = {
+            "message_id": 99,
+            "arrangement_txt_link": "https://1drv.ms/map2",
+        }
+
+        mock_transpose.return_value = {
+            st: {"Baixo.mp3": b"x"}
+            for st in range(-5, 7)
+        }
+
+        result = sync_transpositions_for_folder(
+            folder_id="FOLDER_MEDLEY",
+            folder_name="Silent Night _ Jesus We Love You _ Maverick _ D -88.50BPM _ 4.4",
+            onedrive=mock_onedrive,
+            bot=mock_bot,
+            storage=mock_storage,
+        )
+
+        self.assertEqual(len(result), 12)
+        self.assertIn("Ab", result)
+        self.assertEqual(mock_bot.send_transposed_group.call_count, 12)
 
 
 if __name__ == "__main__":
